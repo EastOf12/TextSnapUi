@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+    <title>TextSnap — Распознавание текста</title>
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🔍</text></svg>">
+    <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body {
+          font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+          background: linear-gradient(135deg, #f5f7fa 0%, #e4edf9 100%);
+          color: #333;
+          line-height: 1.6;
+          padding: 20px;
+          min-height: 100vh;
+        }
+        .container { max-width: 800px; margin: 0 auto; }
+        header { text-align: center; margin-bottom: 30px; }
+        h1 { font-size: 2.2rem; margin: 20px 0 10px; color: #2c3e50; }
+        .subtitle { color: #7f8c8d; font-size: 1.1rem; }
+
+        .card {
+          background: white;
+          border-radius: 16px;
+          box-shadow: 0 6px 20px rgba(0,0,0,0.08);
+          padding: 32px;
+          margin-bottom: 24px;
+        }
+
+        .upload-area {
+          border: 2px dashed #cbd5e0;
+          border-radius: 12px;
+          padding: 40px 20px;
+          text-align: center;
+          transition: all 0.3s ease;
+          cursor: pointer;
+          background: #fafafa;
+        }
+        .upload-area:hover, .upload-area.dragover {
+          border-color: #3182ce;
+          background: #f0f7ff;
+        }
+        .upload-icon { font-size: 48px; margin-bottom: 16px; color: #a0aec0; }
+        .upload-text { margin-bottom: 12px; color: #4a5568; }
+
+        .formats-hint {
+          font-size: 0.9rem;
+          color: #718096;
+          margin-top: 8px;
+        }
+
+        .btn {
+          background: #3182ce;
+          color: white;
+          border: none;
+          padding: 12px 28px;
+          font-size: 16px;
+          border-radius: 8px;
+          cursor: pointer;
+          transition: background 0.2s;
+          font-weight: 600;
+        }
+        .btn:hover:not(:disabled) { background: #2c5aa0; }
+        .btn:disabled { background: #e2e8f0; cursor: not-allowed; }
+
+        #preview {
+          max-width: 100%;
+          max-height: 200px;
+          margin: 16px auto;
+          border-radius: 8px;
+          display: none;
+        }
+
+        .result-area {
+          min-height: 100px;
+          padding: 16px;
+          border-radius: 8px;
+          background: #f8fafc;
+          border: 1px solid #e2e8f0;
+          white-space: pre-wrap;
+          word-break: break-word;
+        }
+
+        .spinner {
+          display: inline-block;
+          width: 20px;
+          height: 20px;
+          border: 3px solid rgba(0,0,0,0.1);
+          border-radius: 50%;
+          border-top-color: #3182ce;
+          animation: spin 1s linear infinite;
+          margin-right: 8px;
+        }
+        @keyframes spin { to { transform: rotate(360deg); } }
+
+        .error {
+          color: #e53e3e;
+          background: #fef5f5;
+          padding: 12px;
+          border-radius: 8px;
+          margin-top: 16px;
+          border-left: 4px solid #e53e3e;
+          display: none;
+        }
+
+        footer { text-align: center; color: #a0aec0; font-size: 0.9rem; margin-top: 30px; }
+
+        @media (max-width: 600px) {
+          .card { padding: 20px; }
+          h1 { font-size: 1.8rem; }
+        }
+    </style>
+</head>
+<body>
+<div class="container">
+    <header>
+        <h1>🔍 TextSnap</h1>
+        <p class="subtitle">Распознайте текст с любого изображения — быстро и бесплатно</p>
+    </header>
+
+    <main>
+        <div class="card">
+            <div class="upload-area" id="dropZone">
+                <div class="upload-icon">📤</div>
+                <p class="upload-text">Перетащите изображение сюда или нажмите, чтобы выбрать</p>
+                <button class="btn" id="browseBtn">Выбрать файл</button>
+                <p class="formats-hint">Поддерживаются форматы: JPG, JPEG, PNG, BMP, TIFF</p>
+                <input type="file"
+                       id="fileInput"
+                       accept=".jpg,.jpeg,.png,.bmp,.tiff,.tif"
+                       style="display: none;" />
+            </div>
+            <img id="preview" />
+
+            <button class="btn" id="ocrBtn" disabled>
+                <span id="ocrBtnText">Распознать текст</span>
+            </button>
+
+            <div id="error" class="error"></div>
+        </div>
+
+        <div class="card">
+            <h3>Результат:</h3>
+            <div class="result-area" id="result">Текст появится здесь</div>
+        </div>
+    </main>
+
+    <footer>
+        <p>Ваш запрос обрабатывается локально через OCR-сервис</p>
+    </footer>
+</div>
+
+<script>
+    const fileInput = document.getElementById('fileInput');
+    const dropZone = document.getElementById('dropZone');
+    const browseBtn = document.getElementById('browseBtn');
+    const ocrBtn = document.getElementById('ocrBtn');
+    const ocrBtnText = document.getElementById('ocrBtnText');
+    const preview = document.getElementById('preview');
+    const resultDiv = document.getElementById('result');
+    const errorDiv = document.getElementById('error');
+
+    let selectedFile = null;
+
+    browseBtn.addEventListener('click', () => fileInput.click());
+    fileInput.addEventListener('change', handleFileSelect);
+
+    // Drag & Drop
+    ['dragenter', 'dragover', 'dragleave', 'drop'].forEach(name => {
+      dropZone.addEventListener(name, e => e.preventDefault());
+    });
+    ['dragenter', 'dragover'].forEach(name => {
+      dropZone.addEventListener(name, () => dropZone.classList.add('dragover'));
+    });
+    ['dragleave', 'drop'].forEach(name => {
+      dropZone.addEventListener(name, () => dropZone.classList.remove('dragover'));
+    });
+    dropZone.addEventListener('drop', e => {
+      e.preventDefault();
+      const files = e.dataTransfer.files;
+      if (files.length) {
+        fileInput.files = files;
+        handleFileSelect({ target: fileInput });
+      }
+    });
+
+    function handleFileSelect(e) {
+      selectedFile = e.target.files[0];
+      ocrBtn.disabled = !selectedFile;
+      if (selectedFile) {
+        const reader = new FileReader();
+        reader.onload = ev => {
+          preview.src = ev.target.result;
+          preview.style.display = 'block';
+        };
+        reader.readAsDataURL(selectedFile);
+      }
+    }
+
+    ocrBtn.addEventListener('click', async () => {
+      if (!selectedFile) return;
+
+      ocrBtn.disabled = true;
+      ocrBtnText.innerHTML = '<span class="spinner"></span>Распознавание...';
+      errorDiv.style.display = 'none';
+      resultDiv.textContent = 'Обработка изображения...';
+
+      const formData = new FormData();
+      formData.append('image', selectedFile);
+
+      try {
+        // ← Запрос идёт на textsnap-ui (:8080), а не на :8081
+        const res = await fetch('/api/ocr/extract-text', {
+          method: 'POST',
+          body: formData
+        });
+
+        if (res.ok) {
+          const text = await res.text();
+          resultDiv.textContent = text.trim() || 'Текст не найден 😕';
+        } else {
+          const errorMsg = await res.text();
+          showError('❌ ' + errorMsg);
+        }
+      } catch (err) {
+        showError('⚠️ Не удалось отправить запрос. Убедитесь, что сервер запущен.');
+      } finally {
+        ocrBtn.disabled = false;
+        ocrBtnText.textContent = 'Распознать текст';
+      }
+    });
+
+    function showError(msg) {
+      errorDiv.textContent = msg;
+      errorDiv.style.display = 'block';
+      resultDiv.textContent = '';
+    }
+</script>
+</body>
+</html>
